@@ -1,3 +1,41 @@
+diff --git a/src/Web/locales/de.po b/src/Web/locales/de.po
+index 9948a5ff..3e9d7f9d 100644
+--- a/src/Web/locales/de.po
++++ b/src/Web/locales/de.po
+@@ -3474,6 +3474,7 @@ msgstr "Bolus"
+ 
+ #: src/lib/components/alerts/factText.svelte.ts
+ #: src/lib/components/dashboard/glucose-chart/chart-labels.svelte.ts
++#: src/lib/components/dashboard/widgets/MealsWidget.svelte
+ #: src/lib/components/food/FoodFields.svelte
+ #: src/lib/components/meals/MealsTable.svelte
+ #: src/lib/components/people/PersonEntries.svelte
+@@ -8145,11 +8146,13 @@ msgstr "Ausblenden"
+ msgid "<0/> {0} fat, protein, category..."
+ msgstr "<0/> {0} Fett, Eiweiß, Kategorie..."
+ 
+-#~ msgid "Fat"
+-#~ msgstr "Fett"
++#: src/lib/components/dashboard/widgets/MealsWidget.svelte
++msgid "Fat"
++msgstr "Fett"
+ 
+-#~ msgid "Protein"
+-#~ msgstr "Eiweiß"
++#: src/lib/components/dashboard/widgets/MealsWidget.svelte
++msgid "Protein"
++msgstr "Eiweiß"
+ 
+ #~ msgid "Energy"
+ #~ msgstr "Energie"
+@@ -61459,3 +61462,7 @@ msgstr ""
+ #: src/lib/components/reports/custom/workspace/vocabulary-words.svelte.ts
+ msgid "The estimated HbA1c of each day, from the glucose of the 90 days before it."
+ msgstr ""
++
++#: src/routes/(authenticated)/settings/appearance/+page.svelte
++msgid "Also show {0} on this device"
++msgstr "{0} auf diesem Gerät zusätzlich anzeigen"
 diff --git a/src/Web/packages/app/src/lib/components/dashboard/CurrentBGDisplay.svelte b/src/Web/packages/app/src/lib/components/dashboard/CurrentBGDisplay.svelte
 index 817d2afa..1d35c628 100644
 --- a/src/Web/packages/app/src/lib/components/dashboard/CurrentBGDisplay.svelte
@@ -64,6 +102,273 @@ index e7a1b83b..c754f73f 100644
          variant={tileVariant}
          {isLoading}
          {isStale}
+diff --git a/src/Web/packages/app/src/lib/components/dashboard/widgets/MealsWidget.svelte b/src/Web/packages/app/src/lib/components/dashboard/widgets/MealsWidget.svelte
+index 73b2d66c..a61f7483 100644
+--- a/src/Web/packages/app/src/lib/components/dashboard/widgets/MealsWidget.svelte
++++ b/src/Web/packages/app/src/lib/components/dashboard/widgets/MealsWidget.svelte
+@@ -1,50 +1,123 @@
+ <script lang="ts">
++  import { onMount, untrack } from "svelte";
++  import { page } from "$app/state";
++  import type { SuggestedMealMatch } from "@nocturne/api-client";
+   import WidgetCard from "./WidgetCard.svelte";
++  import { energyText, grams, pairFoodEntries, pickMeals } from "./meal-nutrition";
++  import {
++    getFoodEntry,
++    getSuggestions,
++  } from "#lib/api/generated/mealMatchings.generated.remote.js";
++  import { satisfiesScope } from "#lib/authorization/scopes.js";
+   import { Badge } from "#lib/components/ui/badge/index.js";
+   import { getRealtimeStore } from "#lib/stores/realtime-store.svelte.js";
++  import { toIsoString } from "#lib/utils/api-date.js";
+   import { time } from "#lib/utils/formatting.js";
+   import { plural } from "#lib/utils/plural.js";
+   import { EmptyState } from "#lib/components/shared/index.js";
+ 
++  const HOUR = 60 * 60 * 1000;
++
+   const realtimeStore = getRealtimeStore();
+ 
++  // A share link may hold neither scope, and the server would refuse its reads.
++  const canReadFood = $derived(
++    ["food.read", "treatments.read"].every((scope) =>
++      satisfiesScope(page.data.effectivePermissions ?? [], scope)
++    )
++  );
++
++  // Read after hydration, as the statistics widgets do, so a slow query cannot block SSR.
++  let mounted = $state(false);
++  onMount(() => {
++    mounted = true;
++  });
++
++  // Whole hours, so the query changes once an hour and not every minute.
++  const hour = $derived(Math.floor(realtimeStore.nowMinute / HOUR) * HOUR);
++  const suggestionsQuery = $derived(
++    mounted && canReadFood
++      ? getSuggestions({
++          from: toIsoString(new Date(hour - 7 * HOUR)) ?? undefined,
++          to: toIsoString(new Date(hour + 2 * HOUR)) ?? undefined,
++        })
++      : null
++  );
++
++  // The last answer stays while the next hour's query loads, so the rows do not blink.
++  let suggestions = $state.raw<SuggestedMealMatch[]>([]);
++  $effect(() => {
++    const current = suggestionsQuery?.current;
++    if (current) suggestions = current;
++  });
++
++  const pairs = $derived(pairFoodEntries(suggestions));
++
+   // Get recent carb intakes from the last 6 hours
+-  const recentMeals = $derived.by(() => {
+-    const sixHoursAgo = realtimeStore.nowMinute - 6 * 60 * 60 * 1000;
+-    return realtimeStore.carbIntakes
+-      .filter((c) => (c.mills ?? 0) > sixHoursAgo && (c.carbs ?? 0) > 0)
+-      .sort((a, b) => (b.mills ?? 0) - (a.mills ?? 0))
+-      .slice(0, 3);
++  const recentMeals = $derived(
++    pickMeals(realtimeStore.carbIntakes, realtimeStore.nowMinute - 6 * HOUR, pairs)
++  );
++  // Two steps: state created inside a derived is not tracked by that same derived, so the query is
++  // made in the first and its answer read in the second.
++  const mealQueries = $derived(
++    recentMeals.map((intake) => {
++      const entryId = pairs.get(intake.id ?? "");
++      return { intake, query: entryId ? getFoodEntry(entryId) : null };
++    })
++  );
++  const meals = $derived(
++    mealQueries.map(({ intake, query }) => ({ intake, entry: query?.current }))
++  );
++
++  // The app sends the food entry shortly after the carbs, and nothing announces it, so a fresh meal
++  // without one is asked about once a minute.
++  $effect(() => {
++    const now = realtimeStore.nowMinute;
++    const waiting = recentMeals.some(
++      (c) => !pairs.has(c.id ?? "") && now - (c.mills ?? 0) < HOUR / 2
++    );
++    if (waiting) untrack(() => void suggestionsQuery?.refresh().catch(() => {}));
+   });
+ 
+   // Total carbs in the period
+   const totalCarbs = $derived(recentMeals.reduce((sum, c) => sum + (c.carbs ?? 0), 0));
+-
+-  // Last meal time
+-  const lastMealTime = $derived(recentMeals[0]?.mills);
+ </script>
+ 
+ <WidgetCard title="Recent meals">
+-  {#if recentMeals.length > 0}
++  {#if meals.length > 0}
+     <div class="space-y-2">
+       <div class="flex items-center justify-between">
+-        <span class="text-2xl font-bold">{totalCarbs}g</span>
++        <span class="text-2xl font-bold">{grams(totalCarbs)}</span>
+         <Badge variant="secondary">
+-          {plural(recentMeals.length, ["# meal", "# meals"])}
++          {plural(meals.length, ["# meal", "# meals"])}
+         </Badge>
+       </div>
+-      <div class="text-xs text-muted-foreground">
+-        {#if lastMealTime}
+-          Last: {time(lastMealTime)}
+-        {/if}
+-      </div>
+-      <div class="flex flex-wrap gap-1 mt-1">
+-        {#each recentMeals.slice(0, 3) as carbIntake (carbIntake.id)}
+-          <Badge variant="outline">
+-            {carbIntake.carbs ?? 0}g
+-          </Badge>
++      <ul class="space-y-1.5 text-xs" data-testid="meal-nutrition">
++        {#each meals as { intake, entry } (intake.id)}
++          <li>
++            <div class="flex justify-between gap-2 tabular-nums">
++              <span class="text-muted-foreground">{time(intake.mills)}</span>
++              <span>
++                <span class="text-muted-foreground">Carbs</span>
++                <span class="font-medium">{grams(intake.carbs)}</span>
++              </span>
++            </div>
++            {#if entry}
++              <div class="flex flex-wrap justify-between gap-x-3 tabular-nums">
++                <span>
++                  <span class="text-muted-foreground">Fat</span>
++                  <span class="font-medium">{grams(entry.fat)}</span>
++                </span>
++                <span>
++                  <span class="text-muted-foreground">Protein</span>
++                  <span class="font-medium">{grams(entry.protein)}</span>
++                </span>
++                <span class="font-medium">{energyText(entry)}</span>
++              </div>
++            {/if}
++          </li>
+         {/each}
+-      </div>
++      </ul>
+     </div>
+   {:else}
+     <EmptyState art="apple" size="compact" title="No recent meals" />
+diff --git a/src/Web/packages/app/src/lib/components/dashboard/widgets/meal-nutrition.test.ts b/src/Web/packages/app/src/lib/components/dashboard/widgets/meal-nutrition.test.ts
+new file mode 100644
+index 00000000..f62c98e6
+--- /dev/null
++++ b/src/Web/packages/app/src/lib/components/dashboard/widgets/meal-nutrition.test.ts
+@@ -0,0 +1,50 @@
++import { describe, expect, it, vi } from "vitest";
++
++vi.mock("#lib/utils/formatting.js", () => ({
++  formatNumber: (n: number) => n.toLocaleString("de-DE"),
++}));
++
++import { energyText, grams, pairFoodEntries, pickMeals } from "./meal-nutrition";
++
++const intake = (id: string, mills: number, carbs = 40) => ({ id, mills, carbs });
++const match = (carbIntakeId: string, foodEntryId: string, matchScore: number) => ({
++  carbIntakeId,
++  foodEntryId,
++  matchScore,
++});
++
++describe("pairFoodEntries", () => {
++  it("uses each food entry and each intake once and prefers the better score", () => {
++    const pairs = pairFoodEntries([
++      match("correction", "lunch", 0.6),
++      match("meal", "lunch", 0.95),
++      match("meal", "snack", 0.5),
++    ]);
++    expect([...pairs]).toEqual([["meal", "lunch"]]);
++  });
++});
++
++describe("pickMeals", () => {
++  it("keeps a meal with nutrition when extended carbs arrived after it", () => {
++    const intakes = [intake("meal", 100), ...[200, 300, 400].map((t) => intake(`e${t}`, t, 3))];
++    const picked = pickMeals(intakes, 0, new Map([["meal", "lunch"]]));
++    expect(picked.map((c) => c.id)).toEqual(["e400", "e300", "meal"]);
++  });
++
++  it("leaves out old intakes and those without carbs", () => {
++    const picked = pickMeals(
++      [intake("old", 5), intake("zero", 50, 0), intake("new", 60)],
++      10,
++      new Map()
++    );
++    expect(picked.map((c) => c.id)).toEqual(["new"]);
++  });
++});
++
++describe("text", () => {
++  it("rounds grams and shows both energy units from the stored kilojoules", () => {
++    expect(grams(12.4)).toBe("12 g");
++    expect(grams(undefined)).toBe("0 g");
++    expect(energyText({ energy: 1500 })).toBe("1.500 kJ · 359 kcal");
++  });
++});
+diff --git a/src/Web/packages/app/src/lib/components/dashboard/widgets/meal-nutrition.ts b/src/Web/packages/app/src/lib/components/dashboard/widgets/meal-nutrition.ts
+new file mode 100644
+index 00000000..09d8679f
+--- /dev/null
++++ b/src/Web/packages/app/src/lib/components/dashboard/widgets/meal-nutrition.ts
+@@ -0,0 +1,54 @@
++import type { CarbIntake, ConnectorFoodEntry, SuggestedMealMatch } from "@nocturne/api-client";
++import { energyToDisplayUnits } from "@nocturne/ui/energy";
++import { formatNumber } from "#lib/utils/formatting.js";
++
++/** How many meals the widget lists. */
++const MAX_MEALS = 3;
++
++/**
++ * The imported food entry that belongs to each carb intake, by intake id. One entry can match
++ * several intakes and one intake several entries, so the best score wins and each side is used
++ * once: the same fat and protein must not show up beside two meals.
++ */
++export function pairFoodEntries(suggestions: readonly SuggestedMealMatch[]): Map<string, string> {
++  const pairs = new Map<string, string>();
++  const used = new Set<string>();
++  const best = [...suggestions].sort((a, b) => (b.matchScore ?? 0) - (a.matchScore ?? 0));
++  for (const { carbIntakeId, foodEntryId } of best) {
++    if (!carbIntakeId || !foodEntryId || pairs.has(carbIntakeId) || used.has(foodEntryId)) continue;
++    pairs.set(carbIntakeId, foodEntryId);
++    used.add(foodEntryId);
++  }
++  return pairs;
++}
++
++/**
++ * The meals to list, newest first. A meal with a food entry goes before one without: extended carbs
++ * arrive as many small intakes, which would otherwise push the meal itself out of the list.
++ */
++export function pickMeals(
++  intakes: readonly CarbIntake[],
++  since: number,
++  pairs: ReadonlyMap<string, string>
++): CarbIntake[] {
++  const newestFirst = (a: CarbIntake, b: CarbIntake) => (b.mills ?? 0) - (a.mills ?? 0);
++  const recent = intakes
++    .filter((c) => (c.mills ?? 0) > since && (c.carbs ?? 0) > 0)
++    .sort(newestFirst);
++  const paired = recent.filter((c) => pairs.has(c.id ?? ""));
++  const others = recent.filter((c) => !pairs.has(c.id ?? ""));
++  return [...paired, ...others].slice(0, MAX_MEALS).sort(newestFirst);
++}
++
++/** "12 g", in the viewer's number format. */
++export function grams(value: number | undefined): string {
++  return `${formatNumber(Math.round(value ?? 0))} g`;
++}
++
++/** Both energy units side by side: "1.500 kJ · 359 kcal". Nocturne stores kilojoules. */
++export function energyText(entry: ConnectorFoodEntry): string {
++  const stored = entry.energy ?? 0;
++  const kj = formatNumber(energyToDisplayUnits(stored, "kJ"));
++  const kcal = formatNumber(energyToDisplayUnits(stored, "kcal"));
++  return `${kj} kJ · ${kcal} kcal`;
++}
 diff --git a/src/Web/packages/app/src/lib/components/layout/MobileHeader.svelte b/src/Web/packages/app/src/lib/components/layout/MobileHeader.svelte
 index 3def202b..3f75efe2 100644
 --- a/src/Web/packages/app/src/lib/components/layout/MobileHeader.svelte
