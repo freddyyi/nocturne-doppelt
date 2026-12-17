@@ -1,0 +1,353 @@
+diff --git a/src/Web/packages/app/src/lib/components/dashboard/CurrentBGDisplay.svelte b/src/Web/packages/app/src/lib/components/dashboard/CurrentBGDisplay.svelte
+index 817d2afa..1d35c628 100644
+--- a/src/Web/packages/app/src/lib/components/dashboard/CurrentBGDisplay.svelte
++++ b/src/Web/packages/app/src/lib/components/dashboard/CurrentBGDisplay.svelte
+@@ -14,6 +14,7 @@
+     glucoseUnits,
+     hiddenLegacyFallbacks,
+   } from "#lib/stores/appearance-store.svelte.js";
++  import { secondGlucoseText } from "#lib/stores/second-glucose-unit.svelte.js";
+   import { directionGlyph } from "@nocturne/ui/glucose";
+   import StatusPill from "#lib/components/status-pills/StatusPill.svelte";
+   import IOBPill from "#lib/components/status-pills/IOBPill.svelte";
+@@ -82,6 +83,7 @@
+   // Format values based on user's unit preference
+   const units = $derived(glucoseUnits.current);
+   const displayCurrentBG = $derived(value === null ? "—" : formatGlucoseValue(value, units));
++  const secondBG = $derived(secondGlucoseText(value, units, formatLocale()));
+   const displayBgDelta = $derived(value === null ? "" : formatGlucoseDelta(rawBgDelta, units));
+   const displayDemoMode = $derived(realtimeStore.demoMode);
+ 
+@@ -196,6 +198,9 @@
+         <span role="status" aria-live="polite" aria-atomic="true" class="sr-only"
+           >{announcement}</span
+         >
++        {#if secondBG && !isLoading}
++          <div class="text-xl font-semibold tabular-nums">{secondBG}</div>
++        {/if}
+         {#if readingText.rangeLabel}
+           <div class="text-xl font-semibold">{readingText.rangeLabel}</div>
+         {/if}
+@@ -299,6 +304,7 @@
+           {/if}
+           <GlucoseValueIndicator
+             displayValue={displayCurrentBG}
++            secondaryValue={secondBG}
+             variant={tileVariant}
+             {isLoading}
+             {isStale}
+diff --git a/src/Web/packages/app/src/lib/components/dashboard/widgets/CurrentGlucoseWidget.svelte b/src/Web/packages/app/src/lib/components/dashboard/widgets/CurrentGlucoseWidget.svelte
+index e7a1b83b..c754f73f 100644
+--- a/src/Web/packages/app/src/lib/components/dashboard/widgets/CurrentGlucoseWidget.svelte
++++ b/src/Web/packages/app/src/lib/components/dashboard/widgets/CurrentGlucoseWidget.svelte
+@@ -5,6 +5,7 @@
+   import { GlucoseValueIndicator } from "#lib/components/shared/index.js";
+   import { getRealtimeStore } from "#lib/stores/realtime-store.svelte.js";
+   import { glucoseUnits } from "#lib/stores/appearance-store.svelte.js";
++  import { secondGlucoseText } from "#lib/stores/second-glucose-unit.svelte.js";
+   import { displayedGlucose } from "#lib/stores/current-glucose-status.svelte.js";
+   import { STALE_THRESHOLD_MS } from "@nocturne/charts/core";
+   import { getGlucoseTileVariant } from "#lib/utils/glucose-status.js";
+@@ -14,6 +15,7 @@
+   import {
+     formatGlucoseDelta,
+     formatGlucoseValue,
++    formatLocale,
+     getUnitLabel,
+     relativeAge,
+     time,
+@@ -168,6 +170,7 @@
+       {/if}
+       <GlucoseValueIndicator
+         displayValue={glucose.value === null ? "—" : formatGlucoseValue(glucose.value, units)}
++        secondaryValue={secondGlucoseText(glucose.value, units, formatLocale())}
+         variant={tileVariant}
+         {isLoading}
+         {isStale}
+diff --git a/src/Web/packages/app/src/lib/components/layout/MobileHeader.svelte b/src/Web/packages/app/src/lib/components/layout/MobileHeader.svelte
+index 3def202b..3f75efe2 100644
+--- a/src/Web/packages/app/src/lib/components/layout/MobileHeader.svelte
++++ b/src/Web/packages/app/src/lib/components/layout/MobileHeader.svelte
+@@ -2,8 +2,14 @@
+   import { tryGetRealtimeStore } from "#lib/stores/realtime-store.svelte.js";
+   import { getDirectionInfo } from "#lib/utils/direction-info.svelte.js";
+   import { deltaColorClass } from "@nocturne/ui/glucose";
+-  import { formatGlucoseValue, formatGlucoseDelta, relativeAge } from "#lib/utils/formatting.js";
++  import {
++    formatGlucoseValue,
++    formatGlucoseDelta,
++    formatLocale,
++    relativeAge,
++  } from "#lib/utils/formatting.js";
+   import { glucoseUnits } from "#lib/stores/appearance-store.svelte.js";
++  import { secondGlucoseText } from "#lib/stores/second-glucose-unit.svelte.js";
+   import { STALE_THRESHOLD_MS } from "@nocturne/charts/core";
+   import { GlucoseValueIndicator } from "#lib/components/shared/index.js";
+   import * as Sidebar from "#lib/components/ui/sidebar/index.js";
+@@ -90,6 +96,7 @@
+       {/if}
+       <GlucoseValueIndicator
+         displayValue={displayCurrentBG}
++        secondaryValue={secondGlucoseText(value, units, formatLocale())}
+         variant={tileVariant}
+         {isLoading}
+         {isStale}
+diff --git a/src/Web/packages/app/src/lib/components/layout/SidebarGlucoseWidget.svelte b/src/Web/packages/app/src/lib/components/layout/SidebarGlucoseWidget.svelte
+index 98dfdd30..4ac7dab8 100644
+--- a/src/Web/packages/app/src/lib/components/layout/SidebarGlucoseWidget.svelte
++++ b/src/Web/packages/app/src/lib/components/layout/SidebarGlucoseWidget.svelte
+@@ -3,7 +3,7 @@
+   import { tryGetRealtimeStore } from "#lib/stores/realtime-store.svelte.js";
+   import { GLUCOSE_WINDOW_HOURS } from "#lib/stores/initial-reads.js";
+   import { STALE_THRESHOLD_MS } from "@nocturne/charts/core";
+-  import { formatGlucoseValue, formatGlucoseDelta } from "#lib/utils/formatting.js";
++  import { formatGlucoseValue, formatGlucoseDelta, formatLocale } from "#lib/utils/formatting.js";
+   import { deltaColorClass, trendAngle } from "@nocturne/ui/glucose";
+   import {
+     chartLineColor,
+@@ -17,6 +17,7 @@
+   import { Tween, prefersReducedMotion } from "svelte/motion";
+   import { cubicOut } from "svelte/easing";
+   import ArrowRight from "@lucide/svelte/icons/arrow-right";
++  import { secondGlucoseText } from "#lib/stores/second-glucose-unit.svelte.js";
+   import { displayedGlucose } from "#lib/stores/current-glucose-status.svelte.js";
+   import { getGlucoseTileVariant } from "#lib/utils/glucose-status.js";
+   import { glucoseReadingText } from "#lib/utils/glucose-reading-text.svelte.js";
+@@ -90,6 +91,7 @@
+       {/if}
+       <GlucoseValueIndicator
+         displayValue={displayBG}
++        secondaryValue={secondGlucoseText(value, units, formatLocale())}
+         variant={tileVariant}
+         {isLoading}
+         {isStale}
+diff --git a/src/Web/packages/app/src/lib/stores/second-glucose-unit.svelte.ts b/src/Web/packages/app/src/lib/stores/second-glucose-unit.svelte.ts
+new file mode 100644
+index 00000000..95893107
+--- /dev/null
++++ b/src/Web/packages/app/src/lib/stores/second-glucose-unit.svelte.ts
+@@ -0,0 +1,52 @@
++import { browser } from "$app/env";
++import { formatGlucoseText, getUnitLabel, type GlucoseUnits } from "@nocturne/ui/glucose";
++
++const STORAGE_KEY = "nocturne-second-glucose-unit";
++
++/** Per device, so it needs no field in the preferences the backend stores. */
++class SecondGlucoseUnit {
++  #shown = $state(false);
++
++  get current(): boolean {
++    return this.#shown;
++  }
++
++  set current(shown: boolean) {
++    this.#shown = shown;
++    try {
++      localStorage.setItem(STORAGE_KEY, String(shown));
++    } catch {
++      // Storage can be blocked; the choice still holds for this session.
++    }
++  }
++
++  /** Loads the stored choice. Called after mount, so the first client render matches the server's. */
++  init(): void {
++    if (!browser) return;
++    try {
++      this.#shown = localStorage.getItem(STORAGE_KEY) === "true";
++    } catch {
++      this.#shown = false;
++    }
++  }
++}
++
++export const secondGlucoseUnit = new SecondGlucoseUnit();
++
++/**
++ * The reading in the unit the surface does not lead with ("5.9 mmol/L" beside 106 mg/dL), or
++ * undefined while the second unit is off or there is no reading.
++ *
++ * @param mgdl The reading in mg/dL, as the server sends it. Both units are converted from this one
++ *   value, never from the rounded other one.
++ * @param units The unit the surface leads with.
++ */
++export function secondGlucoseText(
++  mgdl: number | null,
++  units: GlucoseUnits,
++  locale: string
++): string | undefined {
++  if (!secondGlucoseUnit.current || mgdl === null) return undefined;
++  const other: GlucoseUnits = units === "mmol" ? "mg/dl" : "mmol";
++  return `${formatGlucoseText(mgdl, other, locale)} ${getUnitLabel(other)}`;
++}
+diff --git a/src/Web/packages/app/src/lib/stores/second-glucose-unit.test.ts b/src/Web/packages/app/src/lib/stores/second-glucose-unit.test.ts
+new file mode 100644
+index 00000000..54be71e6
+--- /dev/null
++++ b/src/Web/packages/app/src/lib/stores/second-glucose-unit.test.ts
+@@ -0,0 +1,62 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++
++vi.mock("$app/env", () => ({ browser: true }));
++
++import { secondGlucoseText, secondGlucoseUnit } from "./second-glucose-unit.svelte.js";
++
++describe("second glucose unit", () => {
++  beforeEach(() => {
++    const held = new Map<string, string>();
++    vi.stubGlobal("localStorage", {
++      getItem: (key: string) => held.get(key) ?? null,
++      setItem: (key: string, value: string) => held.set(key, value),
++    });
++    secondGlucoseUnit.current = false;
++  });
++
++  afterEach(() => vi.unstubAllGlobals());
++
++  it("shows nothing until it is switched on", () => {
++    expect(secondGlucoseText(106, "mg/dl", "en")).toBeUndefined();
++  });
++
++  it("gives the unit the surface does not lead with", () => {
++    secondGlucoseUnit.current = true;
++    expect(secondGlucoseText(106, "mg/dl", "en")).toBe("5.9 mmol/L");
++    expect(secondGlucoseText(106, "mmol", "en")).toBe("106 mg/dL");
++  });
++
++  it("writes mmol/L to one place, with the locale's decimal separator", () => {
++    secondGlucoseUnit.current = true;
++    expect(secondGlucoseText(180, "mg/dl", "de")).toBe("10,0 mmol/L");
++    expect(secondGlucoseText(54, "mg/dl", "de")).toBe("3,0 mmol/L");
++  });
++
++  it("has no text without a reading", () => {
++    secondGlucoseUnit.current = true;
++    expect(secondGlucoseText(null, "mg/dl", "en")).toBeUndefined();
++  });
++
++  it("comes back with the stored choice after a reload", () => {
++    secondGlucoseUnit.current = true;
++    localStorage.setItem("nocturne-second-glucose-unit", "false");
++    secondGlucoseUnit.init();
++    expect(secondGlucoseUnit.current).toBe(false);
++    localStorage.setItem("nocturne-second-glucose-unit", "true");
++    secondGlucoseUnit.init();
++    expect(secondGlucoseUnit.current).toBe(true);
++  });
++
++  it("still switches when storage is blocked", () => {
++    vi.stubGlobal("localStorage", {
++      getItem: () => {
++        throw new Error("blocked");
++      },
++      setItem: () => {
++        throw new Error("blocked");
++      },
++    });
++    secondGlucoseUnit.current = true;
++    expect(secondGlucoseUnit.current).toBe(true);
++  });
++});
+diff --git a/src/Web/packages/app/src/routes/(authenticated)/settings/appearance/+page.svelte b/src/Web/packages/app/src/routes/(authenticated)/settings/appearance/+page.svelte
+index bfbae1c7..1903656f 100644
+--- a/src/Web/packages/app/src/routes/(authenticated)/settings/appearance/+page.svelte
++++ b/src/Web/packages/app/src/routes/(authenticated)/settings/appearance/+page.svelte
+@@ -98,6 +98,7 @@
+   import Eye from "@lucide/svelte/icons/eye";
+   import Paintbrush from "@lucide/svelte/icons/paintbrush";
+   import { illustrations } from "#lib/stores/illustrations.svelte.js";
++  import { secondGlucoseUnit } from "#lib/stores/second-glucose-unit.svelte.js";
+   import { PRESENTATIONS } from "water-ui";
+   import SettingsPageSkeleton from "#lib/components/settings/SettingsPageSkeleton.svelte";
+   import { browser } from "$app/env";
+@@ -625,6 +626,12 @@
+                 <SelectItem value="mmol">mmol/L</SelectItem>
+               </SelectContent>
+             </Select>
++            <div class="flex items-center gap-2 pt-1">
++              <Switch id="second-glucose-unit" bind:checked={secondGlucoseUnit.current} />
++              <Label for="second-glucose-unit" class="font-normal">
++                Also show {glucoseUnits.current === "mg/dl" ? "mmol/L" : "mg/dL"} on this device
++              </Label>
++            </div>
+           </div>
+ 
+           <div class="space-y-2">
+diff --git a/src/Web/packages/app/src/routes/+layout.svelte b/src/Web/packages/app/src/routes/+layout.svelte
+index e70112cb..37a7eca9 100644
+--- a/src/Web/packages/app/src/routes/+layout.svelte
++++ b/src/Web/packages/app/src/routes/+layout.svelte
+@@ -5,6 +5,7 @@
+   import { page } from "$app/state";
+   import { ModeWatcher } from "mode-watcher";
+   import { illustrations } from "#lib/stores/illustrations.svelte.js";
++  import { secondGlucoseUnit } from "#lib/stores/second-glucose-unit.svelte.js";
+   import NavigationProgress from "#lib/components/ui/NavigationProgress.svelte";
+   import { Toaster } from "#lib/components/ui/sonner/index.js";
+   import { setPreferencesContext } from "#lib/stores/appearance-store.svelte.js";
+@@ -38,6 +39,7 @@
+   // Children mount first, so this marks the whole page live. Server-rendered markup looks the
+   // same before it, but a click on it does nothing; a browser driver waits for this instead.
+   onMount(() => {
++    secondGlucoseUnit.init();
+     document.documentElement.dataset.hydrated = "";
+   });
+ 
+diff --git a/src/Web/packages/ui/src/lib/components/ui/glucose-value-indicator.svelte b/src/Web/packages/ui/src/lib/components/ui/glucose-value-indicator.svelte
+index 9f5a456b..4566450f 100644
+--- a/src/Web/packages/ui/src/lib/components/ui/glucose-value-indicator.svelte
++++ b/src/Web/packages/ui/src/lib/components/ui/glucose-value-indicator.svelte
+@@ -8,6 +8,8 @@
+   interface Props {
+     /** Glucose value to display (already formatted for units) */
+     displayValue: string | number;
++    /** The same reading in the other unit, with its label (e.g. "5.9 mmol/L"), set small under the value */
++    secondaryValue?: string;
+     /** Fill from the server's classification; see `glucoseTileVariant` */
+     variant?: GlucoseTileVariant;
+     /** Whether the data is still loading (no data received yet) */
+@@ -49,6 +51,7 @@
+ 
+   let {
+     displayValue,
++    secondaryValue,
+     variant = "neutral",
+     isLoading = false,
+     isStale = false,
+@@ -130,8 +133,25 @@
+     if (size === "xs") return "h-8 w-10";
+     return "h-12 w-16";
+   });
++
++  const secondaryClasses = $derived(
++    size === "xl" ? "text-xs @[9rem]:text-sm @[16rem]:text-base" : size === "xs" ? "text-2xs" : "text-xs"
++  );
+ </script>
+ 
++{#snippet reading()}
++  {#if secondaryValue}
++    <span class="inline-flex flex-col items-center align-middle leading-none">
++      <span>{displayValue}</span>
++      <span class="mt-0.5 font-semibold leading-tight whitespace-nowrap {secondaryClasses}"
++        >{secondaryValue}</span
++      >
++    </span>
++  {:else}
++    {displayValue}
++  {/if}
++{/snippet}
++
+ <!-- Horizontal layout with grid overlay on status text to prevent layout shift when syncing -->
+ <!-- The xl tile sizes its text from this box, not the viewport: a dashboard cell is as narrow as a
+      third of a tablet, and inline-size containment lets it shrink below its own text. It fills its
+@@ -172,9 +192,9 @@
+         <span aria-hidden="true" class="pointer-events-none absolute inset-0">
+           {@render background?.()}
+         </span>
+-        <span class="relative">{displayValue}</span>
++        <span class="relative">{@render reading()}</span>
+       {:else}
+-        {displayValue}
++        {@render reading()}
+       {/if}
+       {#if rangeLabel}
+         <span class="relative text-xs font-semibold">{rangeLabel}</span>
