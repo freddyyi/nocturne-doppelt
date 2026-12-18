@@ -74,6 +74,44 @@ index 817d2afa..1d35c628 100644
              variant={tileVariant}
              {isLoading}
              {isStale}
+diff --git a/src/Web/packages/app/src/lib/components/dashboard/WidgetGrid.svelte b/src/Web/packages/app/src/lib/components/dashboard/WidgetGrid.svelte
+index c60ad258..de421433 100644
+--- a/src/Web/packages/app/src/lib/components/dashboard/WidgetGrid.svelte
++++ b/src/Web/packages/app/src/lib/components/dashboard/WidgetGrid.svelte
+@@ -13,7 +13,7 @@
+   interface Props {
+     /** Ordered list of widget IDs to display */
+     widgets: WidgetId[];
+-    /** Maximum number of widgets to show (default 3) */
++    /** Maximum number of widgets to show (default {@link MAX_TOP_WIDGETS}) */
+     maxWidgets?: number;
+   }
+ 
+@@ -22,9 +22,10 @@
+   const displayWidgets = $derived(knownTopWidgets(widgets).slice(0, maxWidgets));
+ </script>
+ 
++<!-- Wide, the cells fill rows of three: no rule at the end of a row, one above every later row. -->
+ <Card size="flush" class="@container">
+   <div
+-    class="grid grid-cols-1 divide-y divide-border @2xl:grid-cols-3 @2xl:divide-x @2xl:divide-y-0"
++    class="grid grid-cols-1 divide-y divide-border @2xl:grid-cols-3 @2xl:divide-x @2xl:divide-y-0 @2xl:[&>*:nth-child(3n)]:border-e-0 @2xl:[&>*:nth-child(n+4)]:border-t @2xl:[&>*:nth-child(n+4)]:border-border"
+   >
+     {#each displayWidgets as widgetId (widgetId)}
+       {#await loadTopWidget(widgetId)}
+diff --git a/src/Web/packages/app/src/lib/components/dashboard/top-widget-ids.ts b/src/Web/packages/app/src/lib/components/dashboard/top-widget-ids.ts
+index 128a4e95..4f2d7dcb 100644
+--- a/src/Web/packages/app/src/lib/components/dashboard/top-widget-ids.ts
++++ b/src/Web/packages/app/src/lib/components/dashboard/top-widget-ids.ts
+@@ -40,7 +40,7 @@ export const DEFAULT_TOP_WIDGETS: TopWidgetId[] = [
+ ];
+ 
+ /** The grid shows at most this many; a longer stored list renders its head. */
+-export const MAX_TOP_WIDGETS = 3;
++export const MAX_TOP_WIDGETS = 6;
+ 
+ /**
+  * Whether the grid is showing the Current glucose widget (`BgDelta`, kept as the id so stored
 diff --git a/src/Web/packages/app/src/lib/components/dashboard/widgets/CurrentGlucoseWidget.svelte b/src/Web/packages/app/src/lib/components/dashboard/widgets/CurrentGlucoseWidget.svelte
 index e7a1b83b..c754f73f 100644
 --- a/src/Web/packages/app/src/lib/components/dashboard/widgets/CurrentGlucoseWidget.svelte
@@ -553,10 +591,18 @@ index 00000000..54be71e6
 +  });
 +});
 diff --git a/src/Web/packages/app/src/routes/(authenticated)/settings/appearance/+page.svelte b/src/Web/packages/app/src/routes/(authenticated)/settings/appearance/+page.svelte
-index bfbae1c7..1903656f 100644
+index bfbae1c7..2a7c0b2b 100644
 --- a/src/Web/packages/app/src/routes/(authenticated)/settings/appearance/+page.svelte
 +++ b/src/Web/packages/app/src/routes/(authenticated)/settings/appearance/+page.svelte
-@@ -98,6 +98,7 @@
+@@ -45,6 +45,7 @@
+   import { ENERGY_UNITS } from "@nocturne/ui/energy";
+   import { getRealtimeStore } from "#lib/stores/realtime-store.svelte.js";
+   import TitleFaviconSettings from "#lib/components/settings/TitleFaviconSettings.svelte";
++  import { MAX_TOP_WIDGETS } from "#lib/components/dashboard/top-widget-ids.js";
+   import DashboardWidgetConfigurator from "#lib/components/settings/DashboardWidgetConfigurator.svelte";
+   import DashboardRailConfigurator from "#lib/components/settings/DashboardRailConfigurator.svelte";
+   import { TextureSwatch } from "@nocturne/charts/print";
+@@ -98,6 +99,7 @@
    import Eye from "@lucide/svelte/icons/eye";
    import Paintbrush from "@lucide/svelte/icons/paintbrush";
    import { illustrations } from "#lib/stores/illustrations.svelte.js";
@@ -564,7 +610,7 @@ index bfbae1c7..1903656f 100644
    import { PRESENTATIONS } from "water-ui";
    import SettingsPageSkeleton from "#lib/components/settings/SettingsPageSkeleton.svelte";
    import { browser } from "$app/env";
-@@ -625,6 +626,12 @@
+@@ -625,6 +627,12 @@
                  <SelectItem value="mmol">mmol/L</SelectItem>
                </SelectContent>
              </Select>
@@ -577,6 +623,15 @@ index bfbae1c7..1903656f 100644
            </div>
  
            <div class="space-y-2">
+@@ -981,7 +989,7 @@
+       <DashboardWidgetConfigurator
+         value={dashboardTopWidgets.current}
+         onchange={handleWidgetsChange}
+-        maxWidgets={3}
++        maxWidgets={MAX_TOP_WIDGETS}
+       />
+     </div>
+ 
 diff --git a/src/Web/packages/app/src/routes/+layout.svelte b/src/Web/packages/app/src/routes/+layout.svelte
 index e70112cb..37a7eca9 100644
 --- a/src/Web/packages/app/src/routes/+layout.svelte
